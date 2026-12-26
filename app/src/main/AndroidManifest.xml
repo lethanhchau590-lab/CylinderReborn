@@ -5,7 +5,7 @@
         android:allowBackup="false">
 
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="Cylinder Reborn 3D page animations for Samsung One UI 8.0 Home" />
+        <meta-data android:name="xposeddescription" android:value="Cylinder Reborn 3D page animations for Samsung One UI 8.0 Home (FastRecyclerView)" />
         <meta-data android:name="xposedminversion" android:value="93" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
     </application>

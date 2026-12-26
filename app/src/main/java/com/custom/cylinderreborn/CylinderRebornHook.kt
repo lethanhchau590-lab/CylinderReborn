@@ -1,5 +1,6 @@
 package com.custom.cylinderreborn
 
+import android.graphics.Canvas
 import android.view.ViewGroup
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -18,49 +19,52 @@ class CylinderRebornHook : IXposedHookLoadPackage {
         SHRINK_SPIN
     }
 
-    // Doi ten hieu ung tai day roi chay lai GitHub Actions neu muon kieu khac
+    // Doi hieu ung tai day neu muon kieu khac
     private val currentEffect = Effect.CUBE_OUTSIDE
+    private var loggedOnce = false
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.sec.android.app.launcher") return
 
-        val candidates = listOf(
-            "com.android.launcher3.PagedView",
-            "com.android.launcher3.Workspace",
-            "com.sec.android.app.launcher.home.Workspace",
-            "com.honeyspace.ui.common.FastRecyclerView"
-        )
+        try {
+            val fastRvClass = XposedHelpers.findClassIfExists(
+                "com.honeyspace.ui.common.FastRecyclerView",
+                lpparam.classLoader
+            )
+            XposedBridge.log("[CylinderReborn] Found FastRecyclerView = ${fastRvClass != null}")
 
-        var hookedCount = 0
-        for (className in candidates) {
-            try {
-                val clazz = XposedHelpers.findClassIfExists(className, lpparam.classLoader) ?: continue
-                XposedHelpers.findAndHookMethod(
-                    clazz,
-                    "onScrollChanged",
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            val container = param.thisObject as? ViewGroup ?: return
-                            applyEffect(container)
+            // Hook dispatchDraw tren ViewGroup (ke thua chac chan, chay moi frame 90Hz)
+            XposedHelpers.findAndHookMethod(
+                ViewGroup::class.java,
+                "dispatchDraw",
+                Canvas::class.java,
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val vg = param.thisObject as? ViewGroup ?: return
+                        val isFastRv = (fastRvClass != null && fastRvClass.isInstance(vg)) ||
+                            vg.javaClass.name.contains("FastRecyclerView")
+                        if (!isFastRv) return
+
+                        if (!loggedOnce) {
+                            loggedOnce = true
+                            XposedBridge.log(
+                                "[CylinderReborn] Active on ${vg.javaClass.name} " +
+                                    "children=${vg.childCount} w=${vg.width} scrollX=${vg.scrollX}"
+                            )
                         }
+                        applyEffect(vg)
                     }
-                )
-                hookedCount++
-                XposedBridge.log("[CylinderReborn] Hooked $className")
-            } catch (t: Throwable) {
-                XposedBridge.log("[CylinderReborn] Skip $className: ${t.message}")
-            }
+                }
+            )
+            XposedBridge.log("[CylinderReborn] Hooked ViewGroup.dispatchDraw successfully!")
+        } catch (t: Throwable) {
+            XposedBridge.log("[CylinderReborn] Hook error: ${t.message}")
         }
-        XposedBridge.log("[CylinderReborn] Total hooked classes: $hookedCount")
     }
 
     private fun applyEffect(container: ViewGroup) {
         val width = container.width.toFloat()
-        if (width <= 0f || container.childCount < 2) return
+        if (width <= 0f || container.childCount < 1) return
 
         val scrollX = container.scrollX.toFloat()
         val density = container.resources.displayMetrics.density
@@ -72,6 +76,18 @@ class CylinderRebornHook : IXposedHookLoadPackage {
 
             val pageCenter = page.left + page.width / 2f
             val offset = ((pageCenter - viewCenter) / width).coerceIn(-1.2f, 1.2f)
+
+            // Reset ve phang tuyet doi khi trang dung yen o giua
+            if (abs(offset) < 0.002f) {
+                page.rotationX = 0f
+                page.rotationY = 0f
+                page.rotation = 0f
+                page.translationX = 0f
+                page.scaleX = 1f
+                page.scaleY = 1f
+                page.alpha = 1f
+                continue
+            }
 
             page.cameraDistance = 12000f * density
             page.pivotY = page.height / 2f
